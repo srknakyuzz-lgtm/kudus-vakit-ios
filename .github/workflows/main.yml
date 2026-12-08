@@ -1,0 +1,66 @@
+name: iOS Orjinal IPA Uret
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Kaynak Kodu Cek
+        uses: actions/checkout@v4
+
+      - name: Node.js 20 Kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Capacitor ve iOS Platformunu Hazirla
+        run: |
+          npm install
+          npx cap add ios
+          if [ -d "assets" ]; then
+            npx @capacitor/assets generate --ios --iconBackgroundColor '#0C1631' --splashBackgroundColor '#120E0A' || true
+          fi
+          npx cap sync ios
+
+      - name: iOS Konum Izni Aciklamasini Info.plist Dosyasina Ekle
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :NSLocationWhenInUseUsageDescription" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string 'Bulundugunuz yere gore namaz vakitlerini ve hava durumunu otomatik gostermek icin konum izni kullanilir.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :NSLocationAlwaysAndWhenInUseUsageDescription" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Bulundugunuz yere gore namaz vakitlerini otomatik guncellemek icin konum izni kullanilir.'" "$PLIST"
+
+      - name: Xcode Archive ile Orjinal ARM64 iOS Uygulamasini Derle
+        run: |
+          if [ -f "ios/App/Podfile" ]; then
+            cd ios/App && pod install && cd ../..
+            TARGET_ARG="-workspace ios/App/App.xcworkspace"
+          else
+            TARGET_ARG="-project ios/App/App.xcodeproj"
+          fi
+          xcodebuild archive \
+            $TARGET_ARG \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/App.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Sideloadly Uyumlu KudusVakit.ipa Paketini Olustur
+        run: |
+          mkdir -p Payload
+          cp -R build/App.xcarchive/Products/Applications/App.app Payload/
+          zip -qry KudusVakit.ipa Payload
+
+      - name: KudusVakit.ipa Dosyasini Indirmeye Sun
+        uses: actions/upload-artifact@v4
+        with:
+          name: KudusVakit-Orjinal-iOS-IPA
+          path: KudusVakit.ipa
